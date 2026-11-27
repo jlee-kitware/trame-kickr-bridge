@@ -87,3 +87,10 @@ def test_power_meter_wraps():
 
 def test_gravity_constant():
     assert G == pytest.approx(9.80665)
+
+
+def test_get_request_ids():
+    assert zp.get_request_id(bytes.fromhex("000810")) == 16
+    assert zp.get_request_id(bytes.fromhex("00088804")) == 520
+    assert zp.get_request_id(bytes.fromhex("000800")) == 0
+    assert zp.get_request_id(bytes.fromhex("042a0310")) is None

@@ -333,7 +333,7 @@ class App:
 
                     v3.VDivider(classes="my-3")
                     html.Div("Manual control", classes="text-overline")
-                    v3.VSwitch(v_model=("manual",), label="shift here, ignore Zwift", color="warning",
+                    v3.VSwitch(v_model=("manual",), label="shift here", color="warning",
                                density="compact", hide_details=True, disabled=("!connected || passthrough",))
                     with html.Div(v_show=("manual",)):
                         with html.Div(classes="d-flex align-center justify-space-between my-2"):
@@ -342,7 +342,8 @@ class App:
                             v3.VBtn(icon="mdi-plus", size="x-large", color="primary", click=self.ctrl.shift_up)
                         v3.VSlider(v_model=("manual_grade",), min=-10, max=20, step=0.5, thumb_label="always",
                                    label="grade %", hide_details=True, classes="mt-6")
-                        html.Div("Arrow keys or j / k shift.", classes="text-caption text-medium-emphasis")
+                        html.Div("Arrow keys or j / k shift. Grade follows Zwift when it is connected.",
+                                 classes="text-caption text-medium-emphasis")
 
             with layout.content:
                 with v3.VContainer(fluid=True, classes="pa-3"):

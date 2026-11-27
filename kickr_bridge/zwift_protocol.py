@@ -142,8 +142,24 @@ def parse_control(payload: bytes) -> Control:
     return c
 
 
+DO_DEV_INFO = 0
+DO_CLIENT_SERVER_CONFIG = 16
+DO_SIM_VIRT_GEAR_RATIO = 520
+
+
+def get_request_id(message: bytes) -> int | None:
+    if message[:1] != bytes([OP_STATUS]):
+        return None
+    value = parse_fields(message[1:]).get(1)
+    return value if isinstance(value, int) else None
+
+
+def get_response(object_id: int, page: bytes = b"") -> bytes:
+    return bytes([OP_RESPONSE]) + encode_fields([(1, object_id), (2, page)])
+
+
 def gear_response(ratio_raw: int) -> bytes:
-    return bytes([OP_RESPONSE]) + encode_fields([(1, 520), (2, encode_fields([(1, encode_fields([(8, ratio_raw)]))]))])
+    return get_response(DO_SIM_VIRT_GEAR_RATIO, encode_fields([(1, encode_fields([(8, ratio_raw)]))]))
 
 
 def riding_data(power: int, cadence: int, bike_kmh: float, avg_power: int, wheel_kmh: float, real_ratio: float) -> bytes:
@@ -170,6 +186,6 @@ def handshake_reply(message: bytes) -> Reply | None:
         return Reply([RIDE_ON_SYNC_REPLY], list(RIDE_ON_ASYNC_REPLIES))
     if message[:1] == bytes([OP_DEVICE_INFO]):
         return Reply([DEVICE_INFO_REPLY], [])
-    if message.startswith(bytes.fromhex("000800")):
+    if get_request_id(message) == DO_DEV_INFO:
         return Reply([STATUS_0800_REPLY], [])
     return None

@@ -18,7 +18,6 @@ log = logging.getLogger(__name__)
 
 ZWIFT_CHARS = [(zp.ASYNC, Prop.NOTIFY), (zp.SYNC_RX, Prop.WRITE), (zp.SYNC_TX, Prop.INDICATE)]
 HIDDEN = {kickr.WAHOO_CONTROL}
-STATUS_REQUEST = bytes.fromhex("00088804")
 
 
 @dataclass
@@ -79,6 +78,7 @@ class Bridge:
         self.frames: deque[str] = deque(maxlen=400)
         self._dirty = asyncio.Event()
         self._enabled_on_kickr: set[uuid.UUID] = set()
+        self._answered_gets: set[int] = set()
         self._tasks: list[asyncio.Task] = []
         self.port = cfg.listen_port
 
@@ -144,7 +144,7 @@ class Bridge:
     def set_manual(self, on: bool) -> None:
         if on != self.manual:
             self.manual = on
-            self.event("manual control on" if on else "manual control off, following Zwift")
+            self.event("manual shifting on" if on else "manual shifting off, gears follow Zwift")
 
     def manual_set(self, gear: int | None = None, grade_percent: float | None = None) -> None:
         raw = round(zp.ZWIFT_GEARS[max(1, min(24, gear)) - 1] * 10000) if gear else None
@@ -265,18 +265,25 @@ class Bridge:
                 session.notify(zp.SYNC_TX, m)
             for m in reply.async_:
                 session.notify(zp.ASYNC, m)
-        elif data.startswith(STATUS_REQUEST):
-            session.notify(zp.SYNC_TX, zp.gear_response(self.gear_raw or 24000))
+        elif (object_id := zp.get_request_id(data)) is not None:
+            if object_id == zp.DO_SIM_VIRT_GEAR_RATIO:
+                session.notify(zp.SYNC_TX, zp.gear_response(self.gear_raw or 24000))
+            else:
+                if object_id not in self._answered_gets:
+                    self._answered_gets.add(object_id)
+                    log.info("answering Zwift get for data object %d with an empty page", object_id)
+                session.notify(zp.SYNC_TX, zp.get_response(object_id))
         elif data[:1] == bytes([zp.OP_CONTROL]):
             try:
                 control = zp.parse_control(data[1:])
             except ValueError:
                 log.warning("unparsed Zwift control %s", data.hex())
                 return
-            if not self.manual:
-                self._apply_control(control)
-            if control.gear_ratio_raw is not None:
-                session.notify(zp.SYNC_TX, zp.gear_response(control.gear_ratio_raw or 24000))
+            if self.manual:
+                control.gear_ratio_raw = None
+            self._apply_control(control)
+            if (requested := zp.parse_control(data[1:]).gear_ratio_raw) is not None:
+                session.notify(zp.SYNC_TX, zp.gear_response(requested or 24000))
             session.notify(zp.ASYNC, self._riding_data())
         else:
             log.info("unhandled Zwift message %s", data.hex())
@@ -307,7 +314,7 @@ class Bridge:
             return
         op = data[0]
         session.notify(kickr.FTMS_CONTROL_POINT, bytes([0x80, op, 0x01]))
-        if self.zwift_protocol_seen or self.manual:
+        if self.zwift_protocol_seen:
             return
         if op == 0x05 and len(data) >= 3:
             self._apply_control(zp.Control(erg_watts=struct.unpack_from("<h", data, 1)[0]))

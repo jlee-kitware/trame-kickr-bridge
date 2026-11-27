@@ -139,3 +139,23 @@ async def test_passthrough_exposes_trainer_unchanged():
         await zwift.client.close()
         await bridge.stop()
         await fake.server.close()
+
+
+async def test_unknown_get_is_answered(rig):
+    fake, bridge, zwift = rig
+    await zwift.client.enable_notifications(zp.SYNC_TX)
+    await zwift.client.write(zp.SYNC_RX, bytes.fromhex("000810"))
+    await settle()
+    assert zp.get_response(16) in zwift.on(zp.SYNC_TX)
+    assert zp.get_response(16) == bytes.fromhex("3c08101200")
+
+
+async def test_manual_shifting_keeps_zwift_grade(rig):
+    fake, bridge, zwift = rig
+    bridge.set_manual(True)
+    bridge.manual_set(gear=8)
+    await zwift.client.write(zp.SYNC_RX, gear_message(5.49))
+    await zwift.client.write(zp.SYNC_RX, grade_message(4.0))
+    await settle()
+    assert bridge.gear == 8
+    assert bridge.road.slope == pytest.approx(0.04)
