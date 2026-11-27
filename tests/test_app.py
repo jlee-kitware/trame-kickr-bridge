@@ -57,3 +57,25 @@ def test_figure_with_history(app_rig):
     app.history.extend([(0.0, 100, 80, 12, 1.0, 1.1, 30.0), (0.25, 110, 82, 13, 1.0, 1.2, 31.0)])
     fig = app.figure()
     assert len(fig.data) == 5
+
+
+async def test_discovery_errors_are_reported(app_rig, monkeypatch):
+    fake, app = app_rig
+
+    async def broken(**_):
+        raise NotImplementedError
+
+    monkeypatch.setattr("kickr_bridge.app.mdns.discover", broken)
+    await app.discover()
+    assert not app.state.discovering and app.state.alert.startswith("Discovery failed")
+
+
+async def test_discovery_fills_address(app_rig, monkeypatch):
+    fake, app = app_rig
+
+    async def one(**_):
+        return [("Wahoo KICKR ADE2", "192.168.50.203", 36866)]
+
+    monkeypatch.setattr("kickr_bridge.app.mdns.discover", one)
+    await app.discover()
+    assert app.state.kickr_host == "192.168.50.203:36866"

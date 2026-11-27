@@ -11,6 +11,7 @@ import hashlib
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import uuid
 
@@ -24,6 +25,7 @@ ADVERTISED_SHORT_UUIDS = {0x1818, 0x1826, 0x1816, 0x180D}
 _BROWSE_ADD = re.compile(r"\sAdd\s+\d+\s+\d+\s+\S+\s+_wahoo-fitness-tnp\._tcp\.\s+(.+?)\s*$")
 _REACHED = re.compile(r"can be reached at (\S+?)\.?:(\d+)")
 _ADDR_ADD = re.compile(r"\sAdd\s+\d+\s+\d+\s+\S+\s+(\d+\.\d+\.\d+\.\d+)")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def dns_sd_path() -> str | None:
@@ -73,24 +75,19 @@ def parse_address(output: str) -> str | None:
     return m.group(1) if m else None
 
 
-async def _dns_sd(*args: str, seconds: float) -> str:
-    proc = await asyncio.create_subprocess_exec(dns_sd_path(), *args, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.DEVNULL)
-    chunks: list[bytes] = []
-
-    async def read():
-        while line := await proc.stdout.readline():
-            chunks.append(line)
-
+def _run_dns_sd(args: tuple[str, ...], seconds: float) -> str:
+    proc = subprocess.Popen([dns_sd_path(), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=NO_WINDOW)
     try:
-        await asyncio.wait_for(read(), seconds)
-    except asyncio.TimeoutError:
-        pass
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.wait()
-    return b"".join(chunks).decode(errors="replace")
+        out, _ = proc.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, _ = proc.communicate()
+    return out.decode(errors="replace")
+
+
+async def _dns_sd(*args: str, seconds: float) -> str:
+    return await asyncio.to_thread(_run_dns_sd, args, seconds)
 
 
 class Advertiser:
@@ -99,13 +96,13 @@ class Advertiser:
         self.txt = txt_records(name, services)
         self.zc: AsyncZeroconf | None = None
         self.info: AsyncServiceInfo | None = None
-        self.proc: asyncio.subprocess.Process | None = None
+        self.proc: subprocess.Popen | None = None
 
     async def start(self) -> None:
         if dns_sd_path():
             args = ["-R", self.name, DNS_SD_TYPE, "local", str(self.port)] + [f"{k}={v}" for k, v in self.txt.items()]
-            self.proc = await asyncio.create_subprocess_exec(dns_sd_path(), *args, stdout=asyncio.subprocess.DEVNULL,
-                                                             stderr=asyncio.subprocess.DEVNULL)
+            self.proc = subprocess.Popen([dns_sd_path(), *args], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
             return
         self.info = AsyncServiceInfo(
             SERVICE_TYPE, f"{self.name}.{SERVICE_TYPE}", port=self.port,
@@ -116,9 +113,9 @@ class Advertiser:
         await self.zc.async_register_service(self.info)
 
     async def stop(self) -> None:
-        if self.proc and self.proc.returncode is None:
+        if self.proc and self.proc.poll() is None:
             self.proc.kill()
-            await self.proc.wait()
+            self.proc.wait()
         if self.zc:
             await self.zc.async_unregister_service(self.info)
             await self.zc.async_close()

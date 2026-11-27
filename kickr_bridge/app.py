@@ -132,16 +132,19 @@ class App:
     async def discover(self) -> None:
         with self.state:
             self.state.discovering = True
+        error = ""
         try:
             found = await mdns.discover(timeout=3.0, exclude=self.state.name)
-        finally:
-            with self.state:
-                self.state.discovering = False
-                self.state.devices = [{"title": f"{n}  ({h}:{p})", "value": f"{h}:{p}"} for n, h, p in found]
-                if found and not self.state.kickr_host:
-                    self.state.kickr_host, self.state.kickr_port = found[0][1], found[0][2]
-                if not found:
-                    self.state.alert = "No DirCon devices found. Enter the trainer address by hand."
+        except Exception as exc:
+            log.exception("discovery failed")
+            found, error = [], f"Discovery failed: {exc!r}"
+        with self.state:
+            self.state.discovering = False
+            self.state.devices = [{"title": f"{n}  ({h}:{p})", "value": f"{h}:{p}"} for n, h, p in found]
+            if found:
+                self.state.kickr_host = f"{found[0][1]}:{found[0][2]}"
+            else:
+                self.state.alert = error or "No DirCon devices found. Enter the trainer address by hand."
 
     def config(self) -> Config:
         s = self.state
