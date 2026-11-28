@@ -186,8 +186,25 @@ async def test_zwift_messages_logged(tmp_path):
     try:
         await zwift.client.write(zp.SYNC_RX, gear_message(2.40))
         await settle()
-        assert "op=0x04 {5:{2:24000" in log.read_text()
+        assert "zp 042a" in log.read_text() and "op=0x04 {5:{2:24000" in log.read_text()
     finally:
         await zwift.client.close()
         await bridge.stop()
         await fake.server.close()
+
+
+async def test_ftms_grade_applies_after_ride_on(rig):
+    fake, bridge, zwift = rig
+    await zwift.client.write(zp.SYNC_RX, b"RideOn\x02\x04")
+    await zwift.client.write(kickr.FTMS_CONTROL_POINT, bytes([0x11]) + struct.pack("<hhBB", 0, 350, 40, 51))
+    await settle()
+    assert bridge.road.slope == pytest.approx(0.035)
+    assert bridge.road.cw == pytest.approx(0.51)
+
+
+async def test_zwift_protocol_grade_takes_precedence_over_ftms(rig):
+    fake, bridge, zwift = rig
+    await zwift.client.write(zp.SYNC_RX, grade_message(2.0))
+    await zwift.client.write(kickr.FTMS_CONTROL_POINT, bytes([0x11]) + struct.pack("<hhBB", 0, 600, 40, 51))
+    await settle()
+    assert bridge.road.slope == pytest.approx(0.02)

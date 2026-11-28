@@ -74,7 +74,7 @@ class Bridge:
         self.manual = False
         self.erg_watts = 0
         self.gear_raw = 0
-        self.zwift_protocol_seen = False
+        self.last_zwift_control = 0.0
         self.sent_sim: TrainerSim | None = None
         self.sent_erg: int | None = None
         self.last_sim: TrainerSim | None = None
@@ -279,6 +279,8 @@ class Bridge:
         if char == kickr.FTMS_CONTROL_POINT and not self.cfg.passthrough:
             self._ftms_write(session, data)
             return b""
+        if char in HIDDEN and not self.cfg.passthrough:
+            self._log_zwift("hidden", data, f"write to {char}")
         self._check_visible(char)
         return await self.kickr.write(char, data)
 
@@ -294,11 +296,13 @@ class Bridge:
 
     # Zwift Protocol
 
-    def _zwift_write(self, session: ServerSession, data: bytes) -> None:
-        self.zwift_protocol_seen = True
+    def _log_zwift(self, channel: str, data: bytes, text: str) -> None:
         if self._zwift_log:
             stamp = time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d}"
-            self._zwift_log.write(f"{stamp} {data.hex()} {zp.describe(data)}\n")
+            self._zwift_log.write(f"{stamp} {channel} {data.hex()} {text}\n")
+
+    def _zwift_write(self, session: ServerSession, data: bytes) -> None:
+        self._log_zwift("zp", data, zp.describe(data))
         if reply := zp.handshake_reply(data):
             if data.startswith(zp.RIDE_ON):
                 self.event(f"Zwift RideOn handshake from {session.peer}")
@@ -320,6 +324,7 @@ class Bridge:
             except ValueError:
                 log.warning("unparsed Zwift control %s", data.hex())
                 return
+            self.last_zwift_control = time.monotonic()
             if self.manual:
                 control.gear_ratio_raw = None
             self._apply_control(control)
@@ -356,13 +361,18 @@ class Bridge:
             return
         op = data[0]
         session.notify(kickr.FTMS_CONTROL_POINT, bytes([0x80, op, 0x01]))
-        if self.zwift_protocol_seen:
-            return
         if op == 0x05 and len(data) >= 3:
-            self._apply_control(zp.Control(erg_watts=struct.unpack_from("<h", data, 1)[0]))
+            control = zp.Control(erg_watts=struct.unpack_from("<h", data, 1)[0])
         elif op == 0x11 and len(data) >= 7:
-            _, grade, crr, cw = struct.unpack_from("<hhBB", data, 1)
-            self._apply_control(zp.Control(grade_percent=grade / 100.0, crr=crr / 10000.0 or None, cw=cw / 100.0 or None))
+            wind, grade, crr, cw = struct.unpack_from("<hhBB", data, 1)
+            control = zp.Control(grade_percent=grade / 100.0, crr=crr / 10000.0 or None, cw=cw / 100.0 or None)
+        else:
+            self._log_zwift("ftms", data, f"op=0x{op:02x}")
+            return
+        self._log_zwift("ftms", data, str(control))
+        if time.monotonic() - self.last_zwift_control < 5.0:
+            return
+        self._apply_control(control)
 
     def _riding_data(self) -> bytes:
         m = self.meter
