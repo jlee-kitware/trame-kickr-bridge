@@ -93,6 +93,6 @@ async def test_telemetry_csv(tmp_path, request):
         await app._step()
     app._telemetry_file.flush()
     rows = list(csvmod.DictReader((tmp_path / "t.csv").open()))
-    assert len(rows) == 4 and rows[0]["mode"] == "sim" and "aero_scale" in rows[0]
+    assert len(rows) == 4 and rows[0]["mode"] == "sim" and "fit_aero" in rows[0]
     await app.disconnect()
     await fake.server.close()

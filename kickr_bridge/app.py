@@ -27,12 +27,13 @@ log = logging.getLogger(__name__)
 SETTINGS_PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "kickr-bridge" / "settings.json"
 SETTINGS = {
     "kickr_host": "", "kickr_port": 36866, "listen_port": 36866, "name": "KICKR BRIDGE",
-    "chainring": 34, "cog": 14, "wheel_mm": 2096.0, "mass_kg": 83.0,
+    "chainring": 34, "cog": 14, "wheel_mm": 2096.0, "mass_kg": 83.0, "rolling_cal": 1.0, "aero_cal": 1.0,
     "passthrough": False, "log_frames": False, "advertise": True,
 }
 TELEMETRY_FIELDS = [
     "time", "mode", "manual", "gear", "gear_ratio", "k", "power", "model_power", "cadence", "speed", "virtual_speed",
-    "road_grade", "trainer_grade", "trainer_cw", "mass", "power_error", "speed_error", "aero_scale", "steady_samples",
+    "road_grade", "trainer_grade", "trainer_cw", "mass", "power_error", "speed_error", "steady_samples",
+    "fit_rolling", "fit_aero", "fit_rms", "rolling_cal", "aero_cal",
 ]
 HISTORY_SECONDS = 180
 TICK = 0.25
@@ -92,7 +93,8 @@ class App:
             "kickr": False, "clients": 0, "mode": "-", "gear": 0, "gear_ratio": 0.0, "k": 1.0,
             "road_grade": 0.0, "trainer_grade": 0.0, "trainer_cw": 0.0, "clamped": False,
             "erg_watts": 0, "power": 0, "cadence": 0, "speed": 0.0, "virtual_speed": 0.0, "mass": 0.0,
-            "model_power": None, "power_error": None, "speed_error": None, "aero_scale": None, "steady_samples": 0,
+            "model_power": None, "power_error": None, "speed_error": None, "steady_samples": 0,
+            "fit_rolling": None, "fit_aero": None, "fit_rms": None,
         }
 
     # Actions
@@ -116,6 +118,15 @@ class App:
             if self.bridge and float(wheel_mm or 0) > 1000:
                 asynchronous.create_task(self.bridge.set_wheel(float(wheel_mm)))
 
+        @s.change("rolling_cal", "aero_cal")
+        def _calibration(rolling_cal, aero_cal, **_):
+            if self.bridge and float(rolling_cal or 0) > 0 and float(aero_cal or 0) > 0:
+                self.bridge.set_calibration(float(rolling_cal), float(aero_cal))
+                save_settings({k: self.state[k] for k in SETTINGS}, self.settings_path)
+
+        c.apply_fit = self.apply_fit
+        c.reset_fit = self.reset_fit
+
         @s.change("manual")
         def _manual(manual, **_):
             self.set_manual(bool(manual))
@@ -134,6 +145,17 @@ class App:
             r = self.bridge.road
             self.bridge.road = Road(r.slope, r.crr, r.cw, float(self.state.mass_kg))
             self.bridge.manual_set(gear=self.bridge.gear or 12, grade_percent=float(self.state.manual_grade))
+
+    def apply_fit(self) -> None:
+        if self.bridge and (fit := self.bridge.accuracy.trainer_fit()):
+            self.state.rolling_cal, self.state.aero_cal = round(fit[0], 2), round(fit[1], 2)
+            self.bridge.set_calibration(self.state.rolling_cal, self.state.aero_cal)
+            save_settings({k: self.state[k] for k in SETTINGS}, self.settings_path)
+            self.state.flush()
+
+    def reset_fit(self) -> None:
+        if self.bridge:
+            self.bridge.accuracy.clear()
 
     def shift(self, delta: int) -> None:
         if not self.bridge or not self.state.manual:
@@ -164,6 +186,7 @@ class App:
         return Config(
             kickr_host=host, kickr_port=int(port or s.kickr_port), listen_port=int(s.listen_port), name=s.name,
             chainring=int(s.chainring), cog=int(s.cog), wheel_mm=float(s.wheel_mm), mass_kg=float(s.mass_kg),
+            rolling_cal=float(s.rolling_cal), aero_cal=float(s.aero_cal),
             passthrough=bool(s.passthrough), log_frames=bool(s.log_frames),
         )
 
@@ -352,6 +375,13 @@ class App:
                                           density="compact", hide_details=True)
                     html.Div("physical ratio {{ (chainring / cog).toFixed(3) }}",
                              classes="text-caption text-medium-emphasis mt-1")
+                    with v3.VRow(dense=True, classes="mt-2"):
+                        with v3.VCol():
+                            v3.VTextField(v_model=("rolling_cal",), type="number", step="0.05", label="rolling cal",
+                                          density="compact", hide_details=True)
+                        with v3.VCol():
+                            v3.VTextField(v_model=("aero_cal",), type="number", step="0.05", label="aero cal",
+                                          density="compact", hide_details=True)
 
                     v3.VDivider(classes="my-3")
                     html.Div("Manual control", classes="text-overline")
@@ -405,7 +435,16 @@ class App:
                         with v3.VCol(cols=6, md=3):
                             self._tile("Speed error, 5 s", "{{ speed_error ?? '-' }}", "km/h")
                         with v3.VCol(cols=6, md=3):
-                            self._tile("Aero scale fit", "{{ aero_scale ?? '-' }}", "({{ steady_samples }} samples)")
+                            with v3.VCard(variant="tonal", classes="pa-3 fill-height"):
+                                html.Div("Trainer fit ({{ steady_samples }} steady samples)",
+                                         classes="text-caption text-medium-emphasis")
+                                html.Div("rolling x{{ fit_rolling ?? '-' }}  aero x{{ fit_aero ?? '-' }}",
+                                         classes="text-h6")
+                                html.Div("rms {{ fit_rms ?? '-' }} W", classes="text-caption")
+                                with html.Div(classes="d-flex mt-1"):
+                                    v3.VBtn("Apply", size="small", color="primary", variant="tonal",
+                                            disabled=("fit_rolling == null",), click=self.ctrl.apply_fit, classes="mr-2")
+                                    v3.VBtn("Reset", size="small", variant="text", click=self.ctrl.reset_fit)
                     with v3.VCard(classes="mt-3 pa-2"):
                         chart = plotly.Figure(display_mode_bar=False, style="height: 560px; width: 100%;")
                         self.ctrl.chart_update = chart.update

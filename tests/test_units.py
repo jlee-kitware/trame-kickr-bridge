@@ -102,17 +102,28 @@ def test_speed_for_power_inverts_road_power():
     assert speed_for_power(road, road_power(road, 9.0)) == pytest.approx(9.0, abs=1e-6)
 
 
-@pytest.mark.parametrize("scale", [1.0, 2.0])
-def test_accuracy_tracker_recovers_aero_scale(scale):
-    from kickr_bridge.physics import AccuracyTracker
+@pytest.mark.parametrize("rolling,aero", [(1.0, 1.0), (2.6, 0.65)])
+def test_trainer_fit_recovers_response(rolling, aero):
+    from kickr_bridge.physics import AccuracyTracker, TrainerSim
     tracker = AccuracyTracker(max_accel=100.0)
     for i in range(80):
-        road = Road(slope=0.01 * (i % 3), crr=0.004, cw=0.51, mass_kg=85.0)
-        v = 6.0 + (i % 7) * 0.5
-        power = road.mass_kg * G * (road.slope + road.crr) * v + scale * 0.5 * road.cw * v**3
-        tracker.add(i * 0.25, power, v, road, steady=True)
-    summary = tracker.summary()
-    assert summary["aero_scale"] == pytest.approx(scale, abs=0.01)
+        sent = TrainerSim(slope=0.002 * (i % 3), crr=0.004, cw=0.3 + 0.2 * (i % 5), mass_kg=85.0, clamped=False)
+        v = 5.0 + (i % 7) * 0.6
+        power = sent.mass_kg * G * (sent.slope + rolling * sent.crr) * v + aero * 0.5 * sent.cw * v**3
+        tracker.add(i * 0.25, power, v, Road(), steady=True, trainer_speed=v, sent=sent)
+    r, q, rms = tracker.trainer_fit()
+    assert r == pytest.approx(rolling, abs=0.01) and q == pytest.approx(aero, abs=0.01) and rms < 1e-6
+
+
+def test_calibration_inverts_trainer_response():
+    from kickr_bridge.physics import calibrate
+    road = Road(slope=0.03, crr=0.004, cw=0.51, mass_kg=85.0)
+    target = geared_sim(road, 1.3)
+    sent = calibrate(target, 2.6, 0.65)
+    for v in (5.0, 8.0, 11.0):
+        trainer = sent.mass_kg * G * (sent.slope + 2.6 * sent.crr) * v + 0.65 * 0.5 * sent.cw * v**3
+        wanted = target.mass_kg * G * (target.slope + target.crr) * v + 0.5 * target.cw * v**3
+        assert trainer == pytest.approx(wanted)
 
 
 def test_accuracy_tracker_ignores_acceleration():

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from . import kickr, zwift_protocol as zp
 from .dircon import DirConClient, DirConError, DirConServer, Packet, Prop, Resp, ServerSession
-from .physics import AccuracyTracker, Road, TrainerSim, geared_sim, road_power
+from .physics import AccuracyTracker, Road, TrainerSim, calibrate, geared_sim, road_power
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +31,8 @@ class Config:
     cog: int = 14
     wheel_mm: float = 2096.0
     mass_kg: float = 83.0
+    rolling_cal: float = 1.0
+    aero_cal: float = 1.0
     passthrough: bool = False
     log_frames: bool = False
 
@@ -127,7 +129,13 @@ class Bridge:
     def sample_accuracy(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         steady = self.mode == "sim" and self.meter.cadence > 50 and now - self.last_shift > 3.0
-        self.accuracy.add(now, self.meter.power, self.virtual_speed_ms, self.road, steady)
+        self.accuracy.add(now, self.meter.power, self.virtual_speed_ms, self.road, steady,
+                          trainer_speed=self.meter.speed_kmh / 3.6, sent=self.sent_sim)
+
+    def set_calibration(self, rolling: float, aero: float) -> None:
+        self.cfg.rolling_cal, self.cfg.aero_cal = rolling, aero
+        self.event(f"calibration rolling x{rolling:.2f}  aero x{aero:.2f}")
+        self._dirty.set()
 
     async def start(self) -> None:
         await self.kickr.connect()
@@ -368,7 +376,7 @@ class Bridge:
                 await self._command(kickr.erg(self.erg_watts))
                 self.sent_erg, self.sent_sim = self.erg_watts, None
             return
-        sim = geared_sim(self.road, self.k)
+        sim = calibrate(geared_sim(self.road, self.k), self.cfg.rolling_cal, self.cfg.aero_cal)
         self.last_sim = sim
         prev = self.sent_sim
         if prev is None or prev.mass_kg != sim.mass_kg or prev.crr != sim.crr:
