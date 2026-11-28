@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 G = 9.80665
+AIR_DENSITY = 1.225
 
 
 @dataclass(frozen=True)

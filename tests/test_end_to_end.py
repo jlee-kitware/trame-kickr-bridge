@@ -159,3 +159,16 @@ async def test_manual_shifting_keeps_zwift_grade(rig):
     await settle()
     assert bridge.gear == 8
     assert bridge.road.slope == pytest.approx(0.04)
+
+
+async def test_model_power_uses_zwift_reference(rig):
+    from kickr_bridge.physics import AIR_DENSITY, road_power
+    fake, bridge, zwift = rig
+    bridge.cfg.ref_cda, bridge.cfg.ref_crr = 0.24, 0.004
+    fake.send_power(180, 10, 0, 100, 0)
+    await asyncio.sleep(0.05)
+    fake.send_power(185, 11, 683, 102, 1024)
+    await settle()
+    reference = Road(bridge.road.slope, 0.004, 0.24 * AIR_DENSITY, bridge.road.mass_kg)
+    assert bridge.status()["model_power"] == round(road_power(reference, bridge.virtual_speed_ms))
+    assert bridge.sent_sim.cw == pytest.approx(geared_sim(bridge.road, bridge.k).cw)

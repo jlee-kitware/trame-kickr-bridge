@@ -28,6 +28,7 @@ SETTINGS_PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 SETTINGS = {
     "kickr_host": "", "kickr_port": 36866, "listen_port": 36866, "name": "KICKR BRIDGE",
     "chainring": 34, "cog": 14, "wheel_mm": 2096.0, "mass_kg": 83.0, "rolling_cal": 1.0, "aero_cal": 1.0,
+    "ref_cda": 0.24, "ref_crr": 0.004,
     "passthrough": False, "log_frames": False, "advertise": True,
 }
 TELEMETRY_FIELDS = [
@@ -124,6 +125,12 @@ class App:
                 self.bridge.set_calibration(float(rolling_cal), float(aero_cal))
                 save_settings({k: self.state[k] for k in SETTINGS}, self.settings_path)
 
+        @s.change("ref_cda", "ref_crr")
+        def _reference(ref_cda, ref_crr, **_):
+            if self.bridge and float(ref_cda or 0) > 0 and float(ref_crr or 0) >= 0:
+                self.bridge.set_reference(float(ref_cda), float(ref_crr))
+                save_settings({k: self.state[k] for k in SETTINGS}, self.settings_path)
+
         c.apply_fit = self.apply_fit
         c.reset_fit = self.reset_fit
 
@@ -187,6 +194,7 @@ class App:
             kickr_host=host, kickr_port=int(port or s.kickr_port), listen_port=int(s.listen_port), name=s.name,
             chainring=int(s.chainring), cog=int(s.cog), wheel_mm=float(s.wheel_mm), mass_kg=float(s.mass_kg),
             rolling_cal=float(s.rolling_cal), aero_cal=float(s.aero_cal),
+            ref_cda=float(s.ref_cda), ref_crr=float(s.ref_crr),
             passthrough=bool(s.passthrough), log_frames=bool(s.log_frames),
         )
 
@@ -382,6 +390,15 @@ class App:
                         with v3.VCol():
                             v3.VTextField(v_model=("aero_cal",), type="number", step="0.05", label="aero cal",
                                           density="compact", hide_details=True)
+                    with v3.VRow(dense=True, classes="mt-2"):
+                        with v3.VCol():
+                            v3.VTextField(v_model=("ref_cda",), type="number", step="0.01", label="Zwift CdA",
+                                          density="compact", hide_details=True)
+                        with v3.VCol():
+                            v3.VTextField(v_model=("ref_crr",), type="number", step="0.001", label="Zwift Crr",
+                                          density="compact", hide_details=True)
+                    html.Div("Zwift's physics, the reference for model power and errors",
+                             classes="text-caption text-medium-emphasis mt-1")
 
                     v3.VDivider(classes="my-3")
                     html.Div("Manual control", classes="text-overline")

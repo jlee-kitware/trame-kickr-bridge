@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from . import kickr, zwift_protocol as zp
 from .dircon import DirConClient, DirConError, DirConServer, Packet, Prop, Resp, ServerSession
-from .physics import AccuracyTracker, Road, TrainerSim, calibrate, geared_sim, road_power
+from .physics import AIR_DENSITY, AccuracyTracker, Road, TrainerSim, calibrate, geared_sim, road_power
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,8 @@ class Config:
     mass_kg: float = 83.0
     rolling_cal: float = 1.0
     aero_cal: float = 1.0
+    ref_cda: float = 0.24
+    ref_crr: float = 0.004
     passthrough: bool = False
     log_frames: bool = False
 
@@ -118,9 +120,14 @@ class Bridge:
             "speed": round(self.meter.speed_kmh, 1),
             "virtual_speed": round(self.meter.speed_kmh * self.k, 1),
             "mass": round(self.road.mass_kg, 1),
-            "model_power": round(road_power(self.road, self.virtual_speed_ms)) if self.mode == "sim" else None,
+            "model_power": round(road_power(self.reference_road, self.virtual_speed_ms)) if self.mode == "sim" else None,
             **self.accuracy.summary(),
         }
+
+    @property
+    def reference_road(self) -> Road:
+        """Zwift's in-game physics for the current road, used to judge the trainer."""
+        return Road(self.road.slope, self.cfg.ref_crr, self.cfg.ref_cda * AIR_DENSITY, self.road.mass_kg)
 
     @property
     def virtual_speed_ms(self) -> float:
@@ -129,8 +136,13 @@ class Bridge:
     def sample_accuracy(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         steady = self.mode == "sim" and self.meter.cadence > 50 and now - self.last_shift > 3.0
-        self.accuracy.add(now, self.meter.power, self.virtual_speed_ms, self.road, steady,
+        self.accuracy.add(now, self.meter.power, self.virtual_speed_ms, self.reference_road, steady,
                           trainer_speed=self.meter.speed_kmh / 3.6, sent=self.sent_sim)
+
+    def set_reference(self, cda: float, crr: float) -> None:
+        self.cfg.ref_cda, self.cfg.ref_crr = cda, crr
+        self.accuracy.clear()
+        self.event(f"reference CdA {cda:.3f}  Crr {crr:.4f}")
 
     def set_calibration(self, rolling: float, aero: float) -> None:
         self.cfg.rolling_cal, self.cfg.aero_cal = rolling, aero
