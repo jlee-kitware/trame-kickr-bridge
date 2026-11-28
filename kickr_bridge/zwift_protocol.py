@@ -170,6 +170,39 @@ def riding_data(power: int, cadence: int, bike_kmh: float, avg_power: int, wheel
     ])
 
 
+def describe(message: bytes) -> str:
+    """Opcode plus a nested protobuf dump, for logging messages Zwift sends."""
+    if not message:
+        return ""
+    if message.startswith(RIDE_ON):
+        return "RideOn"
+
+    def tree(buf: bytes, depth: int) -> str:
+        try:
+            pos, items = 0, []
+            while pos < len(buf):
+                tag, pos = decode_varint(buf, pos)
+                number, wire = tag >> 3, tag & 7
+                if wire == 0:
+                    value, pos = decode_varint(buf, pos)
+                    items.append(f"{number}:{value}")
+                elif wire == 2:
+                    length, pos = decode_varint(buf, pos)
+                    chunk = buf[pos:pos + length]
+                    pos += length
+                    if pos > len(buf):
+                        raise ValueError
+                    inner = tree(chunk, depth + 1) if depth < 4 and chunk else None
+                    items.append(f"{number}:{inner}" if inner else f"{number}:0x{chunk.hex()}")
+                else:
+                    raise ValueError
+            return "{" + " ".join(items) + "}"
+        except (ValueError, IndexError):
+            return ""
+
+    return f"op=0x{message[0]:02x} {tree(message[1:], 0) or '0x' + message[1:].hex()}"
+
+
 def nearest_gear(ratio: float) -> int:
     return 1 + min(range(len(ZWIFT_GEARS)), key=lambda i: abs(ZWIFT_GEARS[i] - ratio))
 

@@ -19,6 +19,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--wheel-mm", type=float, default=2096.0)
     p.add_argument("--passthrough", action="store_true", help="forward everything unchanged (logging proxy)")
     p.add_argument("--log-frames", action="store_true", help="log every DirCon frame")
+    p.add_argument("--zwift-log", metavar="FILE", help="append every message Zwift sends to this file")
     p.add_argument("--no-advertise", action="store_true")
     p.add_argument("--discover", action="store_true", help="list DirCon devices and exit")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -46,7 +47,7 @@ async def amain(args: argparse.Namespace) -> None:
     cfg = Config(
         kickr_host=host, kickr_port=port, listen_port=args.listen_port, name=args.name,
         chainring=args.chainring, cog=args.cog, wheel_mm=args.wheel_mm,
-        passthrough=args.passthrough, log_frames=args.log_frames,
+        passthrough=args.passthrough, log_frames=args.log_frames, zwift_log=args.zwift_log,
     )
     bridge = Bridge(cfg)
     await bridge.start()

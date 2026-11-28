@@ -37,6 +37,7 @@ class Config:
     ref_crr: float = 0.004
     passthrough: bool = False
     log_frames: bool = False
+    zwift_log: str | None = None
 
     @property
     def physical_ratio(self) -> float:
@@ -87,6 +88,7 @@ class Bridge:
         self.last_shift = 0.0
         self._tasks: list[asyncio.Task] = []
         self.port = cfg.listen_port
+        self._zwift_log = open(cfg.zwift_log, "a", buffering=1) if cfg.zwift_log else None
 
     @property
     def k(self) -> float:
@@ -165,6 +167,9 @@ class Bridge:
     async def stop(self) -> None:
         for t in self._tasks:
             t.cancel()
+        if self._zwift_log:
+            self._zwift_log.close()
+            self._zwift_log = None
         await self.server.close()
         await self.kickr.close()
 
@@ -291,6 +296,9 @@ class Bridge:
 
     def _zwift_write(self, session: ServerSession, data: bytes) -> None:
         self.zwift_protocol_seen = True
+        if self._zwift_log:
+            stamp = time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d}"
+            self._zwift_log.write(f"{stamp} {data.hex()} {zp.describe(data)}\n")
         if reply := zp.handshake_reply(data):
             if data.startswith(zp.RIDE_ON):
                 self.event(f"Zwift RideOn handshake from {session.peer}")

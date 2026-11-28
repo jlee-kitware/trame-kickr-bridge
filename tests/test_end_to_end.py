@@ -172,3 +172,22 @@ async def test_model_power_uses_zwift_reference(rig):
     reference = Road(bridge.road.slope, 0.004, 0.24 * AIR_DENSITY, bridge.road.mass_kg)
     assert bridge.status()["model_power"] == round(road_power(reference, bridge.virtual_speed_ms))
     assert bridge.sent_sim.cw == pytest.approx(geared_sim(bridge.road, bridge.k).cw)
+
+
+async def test_zwift_messages_logged(tmp_path):
+    fake = FakeKickr()
+    port = await fake.start()
+    log = tmp_path / "zwift.log"
+    bridge = Bridge(Config(kickr_host="127.0.0.1", kickr_port=port, listen_host="127.0.0.1", listen_port=0,
+                           zwift_log=str(log)))
+    await bridge.start()
+    zwift = Zwift(bridge.port)
+    await zwift.client.connect()
+    try:
+        await zwift.client.write(zp.SYNC_RX, gear_message(2.40))
+        await settle()
+        assert "op=0x04 {5:{2:24000" in log.read_text()
+    finally:
+        await zwift.client.close()
+        await bridge.stop()
+        await fake.server.close()

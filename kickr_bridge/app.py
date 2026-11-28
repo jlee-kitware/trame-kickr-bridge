@@ -196,6 +196,7 @@ class App:
             rolling_cal=float(s.rolling_cal), aero_cal=float(s.aero_cal),
             ref_cda=float(s.ref_cda), ref_crr=float(s.ref_crr),
             passthrough=bool(s.passthrough), log_frames=bool(s.log_frames),
+            zwift_log=str(self.settings_path.parent / "zwift_messages.log"),
         )
 
     async def connect(self) -> None:

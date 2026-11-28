@@ -136,3 +136,8 @@ def test_accuracy_tracker_ignores_acceleration():
 
 def test_road_power_is_realistic():
     assert 200 < road_power(Road(slope=0.0, crr=0.004, cw=0.51, mass_kg=83.0), 35 / 3.6) < 300
+
+
+def test_describe_nested_control():
+    assert zp.describe(bytes.fromhex("042a0a10c0bb0120bf0628b442")) == "op=0x04 {5:{2:24000 4:831 5:8500}}"
+    assert zp.describe(b"RideOn\x02\x01") == "RideOn"
