@@ -79,3 +79,20 @@ async def test_discovery_fills_address(app_rig, monkeypatch):
     monkeypatch.setattr("kickr_bridge.app.mdns.discover", one)
     await app.discover()
     assert app.state.kickr_host == "192.168.50.203:36866"
+
+
+async def test_telemetry_csv(tmp_path, request):
+    import csv as csvmod
+    fake = FakeKickr()
+    port = await fake.start()
+    app = App(get_server(request.node.name, client_type="vue3"), settings_path=tmp_path / "s.json",
+              telemetry_path=tmp_path / "t.csv")
+    app.state.update({"kickr_host": f"127.0.0.1:{port}", "listen_port": 0, "advertise": False})
+    await app.connect()
+    for _ in range(4):
+        await app._step()
+    app._telemetry_file.flush()
+    rows = list(csvmod.DictReader((tmp_path / "t.csv").open()))
+    assert len(rows) == 4 and rows[0]["mode"] == "sim" and "aero_scale" in rows[0]
+    await app.disconnect()
+    await fake.server.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
 import logging
 import os
@@ -29,6 +30,10 @@ SETTINGS = {
     "chainring": 34, "cog": 14, "wheel_mm": 2096.0, "mass_kg": 83.0,
     "passthrough": False, "log_frames": False, "advertise": True,
 }
+TELEMETRY_FIELDS = [
+    "time", "mode", "manual", "gear", "gear_ratio", "k", "power", "model_power", "cadence", "speed", "virtual_speed",
+    "road_grade", "trainer_grade", "trainer_cw", "mass", "power_error", "speed_error", "aero_scale", "steady_samples",
+]
 HISTORY_SECONDS = 180
 TICK = 0.25
 
@@ -54,7 +59,7 @@ def save_settings(values: dict, path: Path = SETTINGS_PATH) -> None:
 
 
 class App:
-    def __init__(self, server=None, settings_path: Path = SETTINGS_PATH):
+    def __init__(self, server=None, settings_path: Path = SETTINGS_PATH, telemetry_path: Path | None = None):
         self.server = server or get_server("kickr-bridge", client_type="vue3")
         self.state, self.ctrl = self.server.state, self.server.controller
         self.settings_path = settings_path
@@ -64,6 +69,12 @@ class App:
         self.want_connected = False
         self._tick = 0
         self._last_retry = 0.0
+        self.telemetry = None
+        if telemetry_path:
+            telemetry_path.parent.mkdir(parents=True, exist_ok=True)
+            self._telemetry_file = telemetry_path.open("w", newline="")
+            self.telemetry = csv.DictWriter(self._telemetry_file, TELEMETRY_FIELDS, extrasaction="ignore")
+            self.telemetry.writeheader()
 
         self.state.update(load_settings(settings_path))
         self.state.update({
@@ -228,6 +239,10 @@ class App:
         self.history.append((time.monotonic(), st["power"], st["cadence"], st["gear"], st["road_grade"],
                              st["trainer_grade"], st["virtual_speed"], st["model_power"], st["speed_error"]))
         self._tick += 1
+        if self.telemetry:
+            self.telemetry.writerow({"time": round(time.time(), 2), **st})
+            if self._tick % 4 == 0:
+                self._telemetry_file.flush()
         self._publish(st, chart=self._tick % 2 == 0)
 
     def _publish(self, st: dict | None = None, chart: bool = False) -> None:
@@ -411,6 +426,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--port", type=int, default=8080, help="web UI port")
     p.add_argument("--host", default="0.0.0.0", help="web UI bind address")
     p.add_argument("--connect", action="store_true", help="connect to the saved trainer on start")
+    p.add_argument("--record", type=Path, metavar="CSV", help="write live telemetry to this CSV file (4 rows/s)")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -420,7 +436,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(name)s %(message)s")
     for name in ("trame_server", "trame_client", "wslink", "aiohttp"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    app = App()
+    app = App(telemetry_path=args.record)
 
     @app.ctrl.on_server_ready.add
     def _start(**_):
