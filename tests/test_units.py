@@ -94,3 +94,34 @@ def test_get_request_ids():
     assert zp.get_request_id(bytes.fromhex("00088804")) == 520
     assert zp.get_request_id(bytes.fromhex("000800")) == 0
     assert zp.get_request_id(bytes.fromhex("042a0310")) is None
+
+
+def test_speed_for_power_inverts_road_power():
+    from kickr_bridge.physics import speed_for_power
+    road = Road(slope=0.02, crr=0.004, cw=0.255, mass_kg=85.0)
+    assert speed_for_power(road, road_power(road, 9.0)) == pytest.approx(9.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0])
+def test_accuracy_tracker_recovers_aero_scale(scale):
+    from kickr_bridge.physics import AccuracyTracker
+    tracker = AccuracyTracker(max_accel=100.0)
+    for i in range(80):
+        road = Road(slope=0.01 * (i % 3), crr=0.004, cw=0.51, mass_kg=85.0)
+        v = 6.0 + (i % 7) * 0.5
+        power = road.mass_kg * G * (road.slope + road.crr) * v + scale * 0.5 * road.cw * v**3
+        tracker.add(i * 0.25, power, v, road, steady=True)
+    summary = tracker.summary()
+    assert summary["aero_scale"] == pytest.approx(scale, abs=0.01)
+
+
+def test_accuracy_tracker_ignores_acceleration():
+    from kickr_bridge.physics import AccuracyTracker
+    tracker = AccuracyTracker()
+    tracker.add(0.0, 200, 5.0, Road(), steady=True)
+    tracker.add(0.25, 400, 6.0, Road(), steady=True)
+    assert len(tracker.samples) == 1
+
+
+def test_road_power_is_realistic():
+    assert 200 < road_power(Road(slope=0.0, crr=0.004, cw=0.51, mass_kg=83.0), 35 / 3.6) < 300

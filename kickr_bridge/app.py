@@ -81,6 +81,7 @@ class App:
             "kickr": False, "clients": 0, "mode": "-", "gear": 0, "gear_ratio": 0.0, "k": 1.0,
             "road_grade": 0.0, "trainer_grade": 0.0, "trainer_cw": 0.0, "clamped": False,
             "erg_watts": 0, "power": 0, "cadence": 0, "speed": 0.0, "virtual_speed": 0.0, "mass": 0.0,
+            "model_power": None, "power_error": None, "speed_error": None, "aero_scale": None, "steady_samples": 0,
         }
 
     # Actions
@@ -225,7 +226,7 @@ class App:
             return
         st = self.bridge.status()
         self.history.append((time.monotonic(), st["power"], st["cadence"], st["gear"], st["road_grade"],
-                             st["trainer_grade"], st["virtual_speed"]))
+                             st["trainer_grade"], st["virtual_speed"], st["model_power"], st["speed_error"]))
         self._tick += 1
         self._publish(st, chart=self._tick % 2 == 0)
 
@@ -242,13 +243,15 @@ class App:
             self.ctrl.chart_update(self.figure())
 
     def figure(self) -> go.Figure:
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=[0.6, 0.4],
-                            specs=[[{"secondary_y": True}], [{"secondary_y": True}]])
+        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.45, 0.3, 0.25],
+                            specs=[[{"secondary_y": True}], [{"secondary_y": True}], [{}]])
         if self.history:
             now = self.history[-1][0]
-            t, power, cadence, gear, road, trainer, speed = zip(*self.history)
+            t, power, cadence, gear, road, trainer, speed, model, speed_error = zip(*self.history)
             x = [ti - now for ti in t]
             fig.add_scatter(x=x, y=power, name="power W", line=dict(color="#e4572e", width=2), row=1, col=1)
+            fig.add_scatter(x=x, y=model, name="model W", line=dict(color="#e4572e", width=1.5, dash="dot"),
+                            row=1, col=1)
             fig.add_scatter(x=x, y=cadence, name="cadence", line=dict(color="#29335c", width=1.5), row=1, col=1,
                             secondary_y=True)
             fig.add_scatter(x=x, y=gear, name="gear", line=dict(color="#17bebb", width=2, shape="hv"), row=2, col=1)
@@ -256,13 +259,17 @@ class App:
                             secondary_y=True)
             fig.add_scatter(x=x, y=trainer, name="trainer %", line=dict(color="#76b041", width=1, dash="dot"),
                             row=2, col=1, secondary_y=True)
-        fig.update_layout(margin=dict(l=50, r=50, t=10, b=30), height=420, legend=dict(orientation="h", y=1.08),
+            fig.add_scatter(x=x, y=speed_error, name="speed error km/h", line=dict(color="#8e44ad", width=2),
+                            connectgaps=False, row=3, col=1)
+        fig.add_hline(y=0, line=dict(color="gray", width=1, dash="dash"), row=3, col=1)
+        fig.update_layout(margin=dict(l=50, r=50, t=10, b=30), height=560, legend=dict(orientation="h", y=1.06),
                           paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", uirevision="keep")
-        fig.update_xaxes(range=[-HISTORY_SECONDS, 0], title_text="seconds", row=2, col=1)
+        fig.update_xaxes(range=[-HISTORY_SECONDS, 0], title_text="seconds", row=3, col=1)
         fig.update_yaxes(title_text="W", row=1, col=1, rangemode="tozero")
         fig.update_yaxes(title_text="rpm", row=1, col=1, secondary_y=True, rangemode="tozero")
         fig.update_yaxes(title_text="gear", row=2, col=1, range=[0, 25])
         fig.update_yaxes(title_text="grade %", row=2, col=1, secondary_y=True)
+        fig.update_yaxes(title_text="km/h", row=3, col=1)
         return fig
 
     # Layout
@@ -375,8 +382,17 @@ class App:
                             self._tile("ERG target", "{{ erg_watts }}", "W")
                         with v3.VCol(cols=6, md=2):
                             self._tile("Mass", "{{ mass }}", "kg")
+                    with v3.VRow(dense=True):
+                        with v3.VCol(cols=6, md=3):
+                            self._tile("Model power", "{{ model_power ?? '-' }}", "W")
+                        with v3.VCol(cols=6, md=3):
+                            self._tile("Power error, 5 s", "{{ power_error ?? '-' }}", "W")
+                        with v3.VCol(cols=6, md=3):
+                            self._tile("Speed error, 5 s", "{{ speed_error ?? '-' }}", "km/h")
+                        with v3.VCol(cols=6, md=3):
+                            self._tile("Aero scale fit", "{{ aero_scale ?? '-' }}", "({{ steady_samples }} samples)")
                     with v3.VCard(classes="mt-3 pa-2"):
-                        chart = plotly.Figure(display_mode_bar=False, style="height: 420px; width: 100%;")
+                        chart = plotly.Figure(display_mode_bar=False, style="height: 560px; width: 100%;")
                         self.ctrl.chart_update = chart.update
                     with v3.VCard(classes="mt-3"):
                         with v3.VTabs(v_model=("log_tab",), density="compact"):

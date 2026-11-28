@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from . import kickr, zwift_protocol as zp
 from .dircon import DirConClient, DirConError, DirConServer, Packet, Prop, Resp, ServerSession
-from .physics import Road, TrainerSim, geared_sim
+from .physics import AccuracyTracker, Road, TrainerSim, geared_sim, road_power
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +79,8 @@ class Bridge:
         self._dirty = asyncio.Event()
         self._enabled_on_kickr: set[uuid.UUID] = set()
         self._answered_gets: set[int] = set()
+        self.accuracy = AccuracyTracker()
+        self.last_shift = 0.0
         self._tasks: list[asyncio.Task] = []
         self.port = cfg.listen_port
 
@@ -114,7 +116,18 @@ class Bridge:
             "speed": round(self.meter.speed_kmh, 1),
             "virtual_speed": round(self.meter.speed_kmh * self.k, 1),
             "mass": round(self.road.mass_kg, 1),
+            "model_power": round(road_power(self.road, self.virtual_speed_ms)) if self.mode == "sim" else None,
+            **self.accuracy.summary(),
         }
+
+    @property
+    def virtual_speed_ms(self) -> float:
+        return self.meter.speed_kmh * self.k / 3.6
+
+    def sample_accuracy(self, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        steady = self.mode == "sim" and self.meter.cadence > 50 and now - self.last_shift > 3.0
+        self.accuracy.add(now, self.meter.power, self.virtual_speed_ms, self.road, steady)
 
     async def start(self) -> None:
         await self.kickr.connect()
@@ -304,6 +317,7 @@ class Bridge:
             road = Road(road.slope, road.crr, road.cw, c.bike_kg + c.rider_kg)
         if c.gear_ratio_raw is not None and c.gear_ratio_raw != self.gear_raw:
             self.gear_raw = c.gear_ratio_raw
+            self.last_shift = time.monotonic()
             if self.gear_raw:
                 self.event(f"gear {self.gear}  ratio {self.gear_raw / 10000.0:.2f}  k {self.k:.3f}")
         self.road = road
@@ -331,6 +345,7 @@ class Bridge:
             return
         while True:
             await asyncio.sleep(0.25)
+            self.sample_accuracy()
             self.server.notify_all(zp.ASYNC, self._riding_data())
 
     # Trainer control

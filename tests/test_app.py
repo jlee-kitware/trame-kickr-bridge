@@ -54,9 +54,9 @@ async def test_connect_error_is_reported(app_rig):
 
 def test_figure_with_history(app_rig):
     fake, app = app_rig
-    app.history.extend([(0.0, 100, 80, 12, 1.0, 1.1, 30.0), (0.25, 110, 82, 13, 1.0, 1.2, 31.0)])
+    app.history.extend([(0.0, 100, 80, 12, 1.0, 1.1, 30.0, 105, None), (0.25, 110, 82, 13, 1.0, 1.2, 31.0, 108, 0.4)])
     fig = app.figure()
-    assert len(fig.data) == 5
+    assert len(fig.data) == 7
 
 
 async def test_discovery_errors_are_reported(app_rig, monkeypatch):
